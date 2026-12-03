@@ -7,6 +7,23 @@ on:
       - main
 
   workflow_dispatch:
+    inputs:
+      app_version:
+        description: 'Application Version (Example: 1.0.2)'
+        required: true
+        default: '1.0.1'
+        type: string
+
+      app_version_code:
+        description: 'Version Code (Example: 3)'
+        required: true
+        default: '2'
+        type: string
+
+      devops_engineer_name:
+        description: 'Name of the DevOps Engineer triggering the build'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,11 +34,14 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      # MANUAL APP VERSION
-      APP_VERSION: '1.0.1'
-      APP_VERSION_CODE: '2'
+      # APPLICATION VERSION
+      APP_VERSION: ${{ inputs.app_version || '1.0.1' }}
+      APP_VERSION_CODE: ${{ inputs.app_version_code || '2' }}
 
-      # EXISTING GITHUB SECRETS
+      # ENGINEER DETAILS
+      ENGINEER_NAME: ${{ inputs.devops_engineer_name || github.actor }}
+
+      # GITHUB SIGNING SECRETS
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -53,11 +73,11 @@ jobs:
       # 5. Install Android SDK packages
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses || true
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      # 6. Install npm dependencies
-      - name: Install dependencies
+      # 6. Install dependencies
+      - name: Install npm dependencies
         run: npm ci
 
       # 7. Build React application
@@ -74,19 +94,44 @@ jobs:
         run: |
           set -e
 
+          if ! [[ "$APP_VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: Version Code must be numeric."
+            exit 1
+          fi
+
           sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode $APP_VERSION_CODE/" android/app/build.gradle
 
           sed -i -E "s/versionName[[:space:]]+\"[^\"]+\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
 
-          echo "=================================="
+          echo "======================================"
           echo "Attendance Tracker APK Build"
           echo "Application Version: $APP_VERSION"
           echo "Version Code: $APP_VERSION_CODE"
-          echo "=================================="
+          echo "DevOps Engineer: $ENGINEER_NAME"
+          echo "GitHub Account: $GITHUB_ACTOR"
+          echo "======================================"
 
           grep -E 'versionCode|versionName' android/app/build.gradle
 
-      # 10. Configure Android release signing
+      # 10. Record build details
+      - name: Record Build Information
+        shell: bash
+        run: |
+          {
+            echo "# Attendance Tracker APK Build"
+            echo ""
+            echo "| Details | Value |"
+            echo "|---|---|"
+            echo "| Application | Attendance Tracker |"
+            echo "| Version | $APP_VERSION |"
+            echo "| Version Code | $APP_VERSION_CODE |"
+            echo "| DevOps Engineer | $ENGINEER_NAME |"
+            echo "| GitHub Account | $GITHUB_ACTOR |"
+            echo "| Branch | $GITHUB_REF_NAME |"
+            echo "| Commit | $GITHUB_SHA |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 11. Configure release signing
       - name: Configure release signing
         shell: bash
         run: |
@@ -114,14 +159,14 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
           } > android/local.properties
 
-      # 11. Build Debug and Release APK
+      # 12. Build Debug and Release APK
       - name: Build Android APKs
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug assembleRelease
 
-      # 12. Upload Debug APK
+      # 13. Upload Debug APK
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -130,7 +175,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # 13. Upload Signed Release APK
+      # 14. Upload Signed Release APK
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
