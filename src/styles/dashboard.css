@@ -1,0 +1,47 @@
+/* Admin Dashboard & >45m Break Alert Styles */
+.hcl-kpi-card {
+  background: rgba(7, 20, 58, 0.8);
+  border: 1px solid rgba(51, 214, 232, 0.28);
+  border-radius: 16px;
+  padding: 1rem;
+  text-align: center;
+}
+
+.hcl-kpi-card.alert-border {
+  border-color: rgba(245, 158, 11, 0.65);
+}
+
+.hcl-break-alert-panel {
+  background: rgba(28, 18, 10, 0.48);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 16px;
+  padding: 1.25rem;
+}
+
+.hcl-log-item {
+  background: rgba(2, 10, 34, 0.68);
+  border: 1px solid rgba(51, 214, 232, 0.22);
+  border-radius: 12px;
+  padding: 0.9rem;
+}
+
+.hcl-avatar-circle {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #0c358f;
+  border: 1px solid rgba(51, 214, 232, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  color: #fff;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.hcl-avatar-circle img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

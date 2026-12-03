@@ -1,0 +1,71 @@
+/* Shared Bootstrap + HCL Quest theme styling */
+.hcl-page-shell {
+  min-height: 100%;
+  background: linear-gradient(145deg, #02081b 0%, #09256e 48%, #1bb0cc 100%);
+  color: #f8fafc;
+}
+
+.hcl-card {
+  background: rgba(7, 20, 58, 0.8) !important;
+  border: 1px solid rgba(51, 214, 232, 0.28) !important;
+  border-radius: 16px !important;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(2, 8, 27, 0.45);
+  color: #f8fafc !important;
+}
+
+.hcl-input.form-control,
+.hcl-select.form-select {
+  background-color: rgba(2, 10, 34, 0.65) !important;
+  border-color: rgba(51, 214, 232, 0.35) !important;
+  color: #f8fafc !important;
+}
+
+.hcl-input.form-control::placeholder {
+  color: #94a3b8;
+}
+
+.hcl-input.form-control:focus,
+.hcl-select.form-select:focus {
+  border-color: #33d6e8 !important;
+  box-shadow: 0 0 0 0.2rem rgba(37, 194, 220, 0.25) !important;
+}
+
+.hcl-input-readonly.form-control {
+  background-color: rgba(2, 10, 34, 0.45) !important;
+  border-color: rgba(51, 214, 232, 0.22) !important;
+  color: #e2e8f0 !important;
+}
+
+.hcl-btn-cyan {
+  background: linear-gradient(135deg, #25c2dc 0%, #0ea5e9 100%);
+  border: none;
+  color: #021024;
+  font-weight: 700;
+}
+
+.hcl-btn-cyan:hover {
+  background: linear-gradient(135deg, #4ad8ee 0%, #38bdf8 100%);
+  color: #021024;
+}
+
+.hcl-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.9rem;
+}
+
+.hcl-header-subtitle {
+  color: #67e8f9;
+  font-size: 0.75rem;
+}
+
+.hcl-signout-btn {
+  border: 1px solid rgba(51, 214, 232, 0.35);
+  background: rgba(12, 53, 143, 0.4);
+  color: #e2e8f0;
+  border-radius: 10px;
+  padding: 0.35rem 0.55rem;
+}

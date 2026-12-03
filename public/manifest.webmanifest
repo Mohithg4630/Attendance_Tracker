@@ -1,0 +1,17 @@
+{
+  "name": "HCL Quest Attendance software",
+  "short_name": "HCL Quest",
+  "theme_color": "#02081b",
+  "background_color": "#02081b",
+  "display": "standalone",
+  "scope": "/",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/hcl-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

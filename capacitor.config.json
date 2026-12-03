@@ -1,0 +1,6 @@
+{
+  "appId": "com.hclquest.attendance",
+  "appName": "HCL Quest Attendance software",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}

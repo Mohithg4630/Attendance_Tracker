@@ -1,0 +1,7 @@
+{
+  "name": "HCL Quest Attendance software",
+  "integrations": {
+    "capacitor": {}
+  },
+  "type": "react-vite"
+}

@@ -1,0 +1,48 @@
+/* Gatekeeper Attendance Terminal Styles */
+.hcl-chip-btn {
+  border-radius: 999px;
+  border: 1px solid rgba(51, 214, 232, 0.35);
+  background: rgba(2, 10, 34, 0.5);
+  color: #e2e8f0;
+  font-size: 0.78rem;
+  padding: 0.3rem 0.7rem;
+  transition: all 0.15s ease;
+}
+
+.hcl-chip-btn.active {
+  background: #25c2dc;
+  border-color: #25c2dc;
+  color: #021024;
+  font-weight: 700;
+}
+
+.hcl-photo-frame {
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+  border: 2px solid rgba(51, 214, 232, 0.45);
+  background: rgba(2, 10, 34, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.hcl-photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hcl-break-status-box {
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  background: rgba(2, 10, 34, 0.55);
+  border: 1px solid rgba(51, 214, 232, 0.25);
+}
+
+.hcl-break-status-box.exceeded {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #f59e0b;
+}

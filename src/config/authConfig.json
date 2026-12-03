@@ -1,0 +1,7 @@
+{
+  "username": "admin@hclquest.com",
+  "password": "HCLAdmin@2026",
+  "displayName": "HCL Quest Admin",
+  "roleLabel": "Admin / Gatekeeper Supervisor",
+  "breakAlertThresholdMinutes": 45
+}

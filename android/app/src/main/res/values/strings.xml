@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HCL Quest Attendance software</string>
+    <string name="title_activity_main">HCL Quest Attendance software</string>
+    <string name="package_name">com.hclquest.attendance</string>
+    <string name="custom_url_scheme">com.hclquest.attendance</string>
+</resources>
