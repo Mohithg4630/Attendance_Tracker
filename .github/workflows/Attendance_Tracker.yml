@@ -1,5 +1,5 @@
 
-name: Attendance Tracker Android APK Build
+name: Attendance Tracker Android Build
 
 on:
   push:
@@ -9,54 +9,50 @@ on:
   workflow_dispatch:
     inputs:
       app_version:
-        description: 'Application Version (Example: 1.0.2)'
+        description: "Application Version (Example: 1.0.2)"
         required: true
-        default: '1.0.1'
+        default: "1.0.1"
         type: string
 
       app_version_code:
-        description: 'Version Code (Example: 3)'
+        description: "Version Code (Example: 3)"
         required: true
-        default: '2'
+        default: "2"
         type: string
 
       devops_engineer_name:
-        description: 'Name of the DevOps Engineer triggering the build'
+        description: "DevOps Engineer Name"
         required: true
         type: string
 
 permissions:
   contents: read
 
+env:
+  APP_VERSION: ${{ inputs.app_version || '1.0.1' }}
+  APP_VERSION_CODE: ${{ inputs.app_version_code || '2' }}
+  ENGINEER_NAME: ${{ inputs.devops_engineer_name || github.actor }}
+
+  KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+  KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+  KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+  KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
 jobs:
   build:
-    name: Build Attendance Tracker APK
+    name: Build Attendance Tracker Android App
     runs-on: ubuntu-latest
 
-    env:
-      # APPLICATION VERSION
-      APP_VERSION: ${{ inputs.app_version || '1.0.1' }}
-      APP_VERSION_CODE: ${{ inputs.app_version_code || '2' }}
-
-      # ENGINEER DETAILS
-      ENGINEER_NAME: ${{ inputs.devops_engineer_name || github.actor }}
-
-      # GITHUB SIGNING SECRETS
-      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
     steps:
-      # 1. Checkout repository
-      - name: Checkout source code
+      # 1. Checkout source code
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       # 2. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: "22"
           cache: npm
 
       # 3. Setup Java
@@ -64,107 +60,78 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
       # 4. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
       # 5. Install Android SDK packages
-      - name: Install Android SDK packages
+      - name: Install Android SDK Packages
         run: |
           yes | sdkmanager --licenses || true
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      # 6. Install dependencies
-      - name: Install npm dependencies
+      # 6. Install npm dependencies
+      - name: Install Dependencies
         run: npm ci
 
-      # 7. Build React application
-      - name: Build web application
+      # 7. Build Ionic React application
+      - name: Build Ionic Application
         run: npm run build
 
       # 8. Sync Capacitor Android
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      # 9. Set application version
-      - name: Set Android App Version
+      # 9. Update Android application version
+      - name: Update Android Version
+        shell: bash
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode $APP_VERSION_CODE/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
+
+      # 10. Display build information
+      - name: Build Information
+        run: |
+          echo "## Attendance Tracker Build Information" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Details | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Application | Attendance Tracker |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version | $APP_VERSION |" >> $GITHUB_STEP_SUMMARY
+          echo "| Version Code | $APP_VERSION_CODE |" >> $GITHUB_STEP_SUMMARY
+          echo "| Engineer | $ENGINEER_NAME |" >> $GITHUB_STEP_SUMMARY
+          echo "| Triggered By | $GITHUB_ACTOR |" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | $GITHUB_REF_NAME |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | $GITHUB_SHA |" >> $GITHUB_STEP_SUMMARY
+
+      # 11. Configure Android release signing
+      - name: Configure Release Signing
         shell: bash
         run: |
           set -e
 
-          if ! [[ "$APP_VERSION_CODE" =~ ^[0-9]+$ ]]; then
-            echo "ERROR: Version Code must be numeric."
-            exit 1
-          fi
-
-          sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode $APP_VERSION_CODE/" android/app/build.gradle
-
-          sed -i -E "s/versionName[[:space:]]+\"[^\"]+\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
-
-          echo "======================================"
-          echo "Attendance Tracker APK Build"
-          echo "Application Version: $APP_VERSION"
-          echo "Version Code: $APP_VERSION_CODE"
-          echo "DevOps Engineer: $ENGINEER_NAME"
-          echo "GitHub Account: $GITHUB_ACTOR"
-          echo "======================================"
-
-          grep -E 'versionCode|versionName' android/app/build.gradle
-
-      # 10. Record build details
-      - name: Record Build Information
-        shell: bash
-        run: |
-          {
-            echo "# Attendance Tracker APK Build"
-            echo ""
-            echo "| Details | Value |"
-            echo "|---|---|"
-            echo "| Application | Attendance Tracker |"
-            echo "| Version | $APP_VERSION |"
-            echo "| Version Code | $APP_VERSION_CODE |"
-            echo "| DevOps Engineer | $ENGINEER_NAME |"
-            echo "| GitHub Account | $GITHUB_ACTOR |"
-            echo "| Branch | $GITHUB_REF_NAME |"
-            echo "| Commit | $GITHUB_SHA |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # 11. Configure release signing
-      - name: Configure release signing
-        shell: bash
-        run: |
-          set -e
-
-          if [ -z "$KEYSTORE_BASE64" ] || \
-             [ -z "$KEYSTORE_PASSWORD" ] || \
-             [ -z "$KEY_ALIAS" ] || \
-             [ -z "$KEY_PASSWORD" ]; then
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "ERROR: Android signing secrets are missing."
             exit 1
           fi
 
-          KEYSTORE_PATH="$RUNNER_TEMP/attendance-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/attendance-release.jks"
 
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          cat >> android/local.properties <<EOF
+          RELEASE_STORE_FILE=$RUNNER_TEMP/attendance-release.jks
+          RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD
+          RELEASE_KEY_ALIAS=$KEY_ALIAS
+          RELEASE_KEY_PASSWORD=$KEY_PASSWORD
+          EOF
 
-          test -s "$KEYSTORE_PATH"
-
-          {
-            echo "sdk.dir=$ANDROID_HOME"
-            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH"
-            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
-            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
-            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
-          } > android/local.properties
-
-      # 12. Build Debug and Release APK
-      - name: Build Android APKs
-        working-directory: android
+      # 12. Build Debug APK, Signed Release APK and Signed Release AAB
+      - name: Build Debug APK, Release APK and Release AAB
         run: |
+          cd android
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug assembleRelease
+          ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
 
       # 13. Upload Debug APK
       - name: Upload Debug APK
@@ -176,10 +143,19 @@ jobs:
           retention-days: 14
 
       # 14. Upload Signed Release APK
-      - name: Upload Release APK
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-APK
           path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # 15. Upload Signed Release AAB
+      - name: Upload Signed Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-AAB
+          path: android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
