@@ -17,6 +17,11 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
+      # MANUAL APP VERSION
+      APP_VERSION: '1.0.1'
+      APP_VERSION_CODE: '2'
+
+      # EXISTING GITHUB SECRETS
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -41,18 +46,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-     
       # 4. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
 
-      # 5. Install required Android SDK packages
+      # 5. Install Android SDK packages
       - name: Install Android SDK packages
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
-
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       # 6. Install npm dependencies
       - name: Install dependencies
@@ -66,7 +68,25 @@ jobs:
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      # 9. Configure Android release signing
+      # 9. Set application version
+      - name: Set Android App Version
+        shell: bash
+        run: |
+          set -e
+
+          sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode $APP_VERSION_CODE/" android/app/build.gradle
+
+          sed -i -E "s/versionName[[:space:]]+\"[^\"]+\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
+
+          echo "=================================="
+          echo "Attendance Tracker APK Build"
+          echo "Application Version: $APP_VERSION"
+          echo "Version Code: $APP_VERSION_CODE"
+          echo "=================================="
+
+          grep -E 'versionCode|versionName' android/app/build.gradle
+
+      # 10. Configure Android release signing
       - name: Configure release signing
         shell: bash
         run: |
@@ -86,35 +106,35 @@ jobs:
 
           test -s "$KEYSTORE_PATH"
 
-          printf '%s\n' \
-            "sdk.dir=$ANDROID_HOME" \
-            "RELEASE_STORE_FILE=$KEYSTORE_PATH" \
-            "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD" \
-            "RELEASE_KEY_ALIAS=$KEY_ALIAS" \
-            "RELEASE_KEY_PASSWORD=$KEY_PASSWORD" \
-            > android/local.properties
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } > android/local.properties
 
-      # 10. Build Debug and Release APK
+      # 11. Build Debug and Release APK
       - name: Build Android APKs
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug assembleRelease
 
-      # 11. Upload Debug APK
+      # 12. Upload Debug APK
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Attendance-Tracker-Debug-APK
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Debug-APK
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
 
-      # 12. Upload Signed Release APK
+      # 13. Upload Signed Release APK
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Attendance-Tracker-Release-APK
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-APK
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
