@@ -21,3 +21,13 @@ npm-debug.log*
 # Editor
 .DS_Store
 Thumbs.db
+
+# Android local configuration and signing keys
+android/local.properties
+*.jks
+*.keystore
+
+# Environment secrets
+.env
+.env.*
+!.env.example
