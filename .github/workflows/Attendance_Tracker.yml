@@ -1,5 +1,5 @@
 
-name: Attendance Tracker Android Build
+name: Attendance Tracker Android Build and QA
 
 on:
   push:
@@ -27,13 +27,19 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
-  APP_VERSION: ${{ inputs.app_version || '1.0.1' }}
-  APP_VERSION_CODE: ${{ inputs.app_version_code || '2' }}
-  ENGINEER_NAME: ${{ inputs.devops_engineer_name || github.actor }}
+  APP_VERSION: ${{ github.event.inputs.app_version || '1.0.1' }}
+  APP_VERSION_CODE: ${{ github.event.inputs.app_version_code || '2' }}
+  ENGINEER_NAME: ${{ github.event.inputs.devops_engineer_name || github.actor }}
 
 jobs:
+
+  # ==================================================
+  # JOB 1 - BUILD AND PACKAGE
+  # ==================================================
+
   build:
     name: Build Android APKs and AAB
     runs-on: ubuntu-latest
@@ -78,22 +84,6 @@ jobs:
           sed -i "s/versionCode [0-9]*/versionCode $APP_VERSION_CODE/" android/app/build.gradle
           sed -i "s/versionName \"[^\"]*\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
 
-      # 10. Display build information
-      - name: Build Information
-        run: |
-          echo "## Attendance Tracker Build Information" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Details | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
-          echo "| Application | Attendance Tracker |" >> $GITHUB_STEP_SUMMARY
-          echo "| Version | $APP_VERSION |" >> $GITHUB_STEP_SUMMARY
-          echo "| Version Code | $APP_VERSION_CODE |" >> $GITHUB_STEP_SUMMARY
-          echo "| Engineer | $ENGINEER_NAME |" >> $GITHUB_STEP_SUMMARY
-          echo "| Triggered By | $GITHUB_ACTOR |" >> $GITHUB_STEP_SUMMARY
-          echo "| Branch | $GITHUB_REF_NAME |" >> $GITHUB_STEP_SUMMARY
-          echo "| Commit | $GITHUB_SHA |" >> $GITHUB_STEP_SUMMARY
-
-      # 11. Configure Android release signing
       - name: Configure Release Signing
         shell: bash
         env:
@@ -125,29 +115,329 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
 
-      # 13. Upload Debug APK
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Debug-APK
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+      - name: Prepare Download Files
+        shell: bash
+        run: |
+          set -e
 
-      # 14. Upload Signed Release APK
-      - name: Upload Signed Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-APK
-          path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 14
+          mkdir -p dist
 
-      # 15. Upload Signed Release AAB
-      - name: Upload Signed Release AAB
+          cp android/app/build/outputs/apk/debug/*.apk \
+            "dist/Attendance-Tracker-v${APP_VERSION}-Debug.apk"
+
+          cp android/app/build/outputs/apk/release/*.apk \
+            "dist/Attendance-Tracker-v${APP_VERSION}-Release.apk"
+
+          cp android/app/build/outputs/bundle/release/*.aab \
+            "dist/Attendance-Tracker-v${APP_VERSION}-Release.aab"
+
+          cd dist
+
+          zip "Attendance-Tracker-v${APP_VERSION}-Builds.zip" \
+            "Attendance-Tracker-v${APP_VERSION}-Debug.apk" \
+            "Attendance-Tracker-v${APP_VERSION}-Release.apk" \
+            "Attendance-Tracker-v${APP_VERSION}-Release.aab"
+
+      # Upload before QA so builds remain downloadable if QA fails.
+      - name: Upload Android Build Files
         uses: actions/upload-artifact@v4
         with:
-          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-AAB
-          path: android/app/build/outputs/bundle/release/*.aab
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Builds
+          path: dist/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Build Summary
+        if: always()
+        run: |
+          {
+            echo "## Attendance Tracker Build"
+            echo ""
+            echo "| Details | Value |"
+            echo "|---|---|"
+            echo "| Version | $APP_VERSION |"
+            echo "| Version Code | $APP_VERSION_CODE |"
+            echo "| Engineer | $ENGINEER_NAME |"
+            echo "| Triggered By | $GITHUB_ACTOR |"
+            echo "| Branch | $GITHUB_REF_NAME |"
+            echo "| Commit | $GITHUB_SHA |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+  # ==================================================
+  # JOB 2 - AUTOMATED QA TESTING
+  # ==================================================
+
+  qa:
+    name: Automated Testing and QA
+    runs-on: ubuntu-latest
+    needs: build
+    if: always() && needs.build.result == 'success'
+
+    outputs:
+      qa_status: ${{ steps.qa_summary.outputs.qa_status }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Packages
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Download Built Files
+        uses: actions/download-artifact@v4
+        with:
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Builds
+          path: dist
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Unit Tests
+        id: unit_tests
+        continue-on-error: true
+        run: npm test -- --reporter=verbose
+
+      - name: Run ESLint Checks
+        id: eslint
+        continue-on-error: true
+        run: npm run lint
+
+      - name: Run Dependency Security Audit
+        id: security_audit
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run Android Lint
+        id: android_lint
+        continue-on-error: true
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon lintRelease
+
+      - name: Install Maestro
+        id: install_maestro
+        continue-on-error: true
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run Android UI Smoke Test
+        id: maestro_test
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            set -e
+            adb install "dist/Attendance-Tracker-v${{ env.APP_VERSION }}-Release.apk"
+            "$HOME/.maestro/bin/maestro" test .maestro/flows/app-smoke.yaml
+
+      - name: Collect QA Results
+        id: qa_summary
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p qa-results
+
+          UNIT="${{ steps.unit_tests.outcome }}"
+          ESLINT="${{ steps.eslint.outcome }}"
+          SECURITY="${{ steps.security_audit.outcome }}"
+          ANDROID="${{ steps.android_lint.outcome }}"
+          MAESTRO_INSTALL="${{ steps.install_maestro.outcome }}"
+          MAESTRO="${{ steps.maestro_test.outcome }}"
+
+          {
+            echo "ATTENDANCE TRACKER - QA REPORT"
+            echo "================================"
+            echo "Application Version: $APP_VERSION"
+            echo "Engineer: $ENGINEER_NAME"
+            echo "Commit: $GITHUB_SHA"
+            echo "Date: $(date -u)"
+            echo ""
+            echo "Unit Tests: $UNIT"
+            echo "ESLint: $ESLINT"
+            echo "Dependency Security Audit: $SECURITY"
+            echo "Android Lint: $ANDROID"
+            echo "Maestro Installation: $MAESTRO_INSTALL"
+            echo "Android UI Smoke Test: $MAESTRO"
+            echo ""
+          } | tee qa-results/QA-Results.txt
+
+          if [[ "$UNIT" == "success" && \
+                "$ESLINT" == "success" && \
+                "$SECURITY" == "success" && \
+                "$ANDROID" == "success" && \
+                "$MAESTRO_INSTALL" == "success" && \
+                "$MAESTRO" == "success" ]]; then
+            echo "QA Status: PASSED" | tee -a qa-results/QA-Results.txt
+            echo "qa_status=PASSED" >> "$GITHUB_OUTPUT"
+          else
+            echo "QA Status: FAILED - One or more checks failed or were skipped." | tee -a qa-results/QA-Results.txt
+            echo "qa_status=FAILED" >> "$GITHUB_OUTPUT"
+          fi
+
+          {
+            echo "## Attendance Tracker QA Results"
+            echo ""
+            cat qa-results/QA-Results.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload QA Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-QA-Results
+          path: qa-results/QA-Results.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+
+  # ==================================================
+  # JOB 3 - QR CODE GENERATION AND GITHUB RELEASE
+  # ==================================================
+
+  publish:
+    name: Generate QR Codes and Publish Release
+    runs-on: ubuntu-latest
+    needs:
+      - build
+      - qa
+    if: always() && needs.build.result == 'success'
+
+    steps:
+      - name: Download Android Build Files
+        uses: actions/download-artifact@v4
+        with:
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Builds
+          path: release-files
+
+      - name: Generate QR Codes
+        shell: bash
+        run: |
+          set -e
+
+          python3 -m pip install --user "qrcode[pil]"
+
+          mkdir -p qr-codes
+
+          DEBUG_FILE="Attendance-Tracker-v${APP_VERSION}-Debug.apk"
+          RELEASE_FILE="Attendance-Tracker-v${APP_VERSION}-Release.apk"
+          AAB_FILE="Attendance-Tracker-v${APP_VERSION}-Release.aab"
+
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}"
+
+          python3 -m qrcode -o qr-codes/Debug-APK-QR.png "$BASE_URL/$DEBUG_FILE"
+          python3 -m qrcode -o qr-codes/Release-APK-QR.png "$BASE_URL/$RELEASE_FILE"
+          python3 -m qrcode -o qr-codes/Release-AAB-QR.png "$BASE_URL/$AAB_FILE"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Attendance Tracker v${{ env.APP_VERSION }}
+          generate_release_notes: true
+          overwrite_files: true
+          files: |
+            release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Debug.apk
+            release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Release.apk
+            release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Release.aab
+            release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Builds.zip
+            qr-codes/Debug-APK-QR.png
+            qr-codes/Release-APK-QR.png
+            qr-codes/Release-AAB-QR.png
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Release Summary
+        if: always()
+        run: |
+          {
+            echo "## Attendance Tracker Release"
+            echo ""
+            echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${APP_VERSION}"
+            echo ""
+            echo "QR codes are attached to the GitHub Release."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+  # ==================================================
+  # JOB 4 - GMAIL NOTIFICATIONS
+  # ==================================================
+
+  notifications:
+    name: Send Build and QA Email Notification
+    runs-on: ubuntu-latest
+    needs:
+      - build
+      - qa
+      - publish
+    if: always()
+
+    steps:
+      - name: Download QA Report
+        if: needs.qa.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-QA-Results
+          path: email-attachments
+
+      - name: Send Gmail Notification
+        if: ${{ always() && secrets.SMTP_SERVER != '' && secrets.SMTP_PORT != '' && secrets.SMTP_USERNAME != '' && secrets.SMTP_PASSWORD != '' && secrets.NOTIFICATION_EMAIL_TO != '' && secrets.NOTIFICATION_EMAIL_FROM != '' }}
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          secure: false
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "Attendance Tracker v${{ env.APP_VERSION }} - Build and QA Report"
+          to: ${{ secrets.NOTIFICATION_EMAIL_TO }}
+          from: ${{ secrets.NOTIFICATION_EMAIL_FROM }}
+          body: |
+            Attendance Tracker Automation Report
+
+            Application Version: ${{ env.APP_VERSION }}
+            Version Code: ${{ env.APP_VERSION_CODE }}
+            Engineer: ${{ env.ENGINEER_NAME }}
+
+            Build Job: ${{ needs.build.result }}
+            QA Job: ${{ needs.qa.result }}
+            QA Checks: ${{ needs.qa.outputs.qa_status }}
+            Publish Job: ${{ needs.publish.result }}
+
+            GitHub Actions Run:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            GitHub Release:
+            https://github.com/${{ github.repository }}/releases/tag/v${{ env.APP_VERSION }}
+
+            Please see the attached QA report for individual test results.
+
+          attachments: email-attachments/QA-Results.txt
+
+      - name: Gmail Configuration Check
+        if: ${{ always() && (secrets.SMTP_SERVER == '' || secrets.SMTP_PORT == '' || secrets.SMTP_USERNAME == '' || secrets.SMTP_PASSWORD == '' || secrets.NOTIFICATION_EMAIL_TO == '' || secrets.NOTIFICATION_EMAIL_FROM == '') }}
+        run: |
+          echo "::warning::Email was not sent because one or more Gmail SMTP GitHub Actions secrets are missing."
+          echo "Configure the Gmail SMTP secrets in repository Settings > Secrets and variables > Actions."
