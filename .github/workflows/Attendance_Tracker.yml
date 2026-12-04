@@ -1,4 +1,3 @@
-
 name: Attendance Tracker Android Build
 
 on:
@@ -135,34 +134,82 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
 
-      # 13. Prepare distribution files
-      - name: Prepare Download Package
+      # 13. Validate builds, create build information, checksums and ZIP
+      - name: Validate and Prepare Download Package
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           mkdir -p dist
+
+          DEBUG_SOURCE="android/app/build/outputs/apk/debug/app-debug.apk"
+          RELEASE_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
+          AAB_SOURCE="android/app/build/outputs/bundle/release/app-release.aab"
 
           DEBUG_NAME="Attendance-Tracker-v${APP_VERSION}-Debug.apk"
           RELEASE_NAME="Attendance-Tracker-v${APP_VERSION}-Release.apk"
           AAB_NAME="Attendance-Tracker-v${APP_VERSION}-Release.aab"
           ZIP_NAME="Attendance-Tracker-v${APP_VERSION}-Builds.zip"
 
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/$DEBUG_NAME"
-          cp android/app/build/outputs/apk/release/app-release.apk "dist/$RELEASE_NAME"
-          cp android/app/build/outputs/bundle/release/app-release.aab "dist/$AAB_NAME"
+          # Confirm each expected output exists and is not empty.
+          for FILE in "$DEBUG_SOURCE" "$RELEASE_SOURCE" "$AAB_SOURCE"; do
+            if [ ! -s "$FILE" ]; then
+              echo "::error::Build output is missing or empty: $FILE"
+              exit 1
+            fi
+            echo "Validated: $FILE"
+          done
 
-          # ZIP contains the three build files only
-          cd dist
-          zip "$ZIP_NAME" "$DEBUG_NAME" "$RELEASE_NAME" "$AAB_NAME"
-          cd ..
+          cp "$DEBUG_SOURCE" "dist/$DEBUG_NAME"
+          cp "$RELEASE_SOURCE" "dist/$RELEASE_NAME"
+          cp "$AAB_SOURCE" "dist/$AAB_NAME"
+
+          cat > dist/Build-Information.txt <<EOF
+          Application: Attendance Tracker
+          Application Version: $APP_VERSION
+          Version Code: $APP_VERSION_CODE
+          DevOps Engineer: $ENGINEER_NAME
+          Triggered By: $GITHUB_ACTOR
+          Branch: $GITHUB_REF_NAME
+          Commit: $GITHUB_SHA
+          GitHub Run Number: $GITHUB_RUN_NUMBER
+          Build Date (UTC): $(date -u +"%Y-%m-%d %H:%M:%S")
+          EOF
+
+          # Generate SHA-256 checksums for all three Android build files.
+          (
+            cd dist
+            sha256sum "$DEBUG_NAME" "$RELEASE_NAME" "$AAB_NAME" > SHA256SUMS.txt
+
+            # Include APKs, AAB, build metadata and checksums in one ZIP.
+            zip "$ZIP_NAME" \
+              "$DEBUG_NAME" \
+              "$RELEASE_NAME" \
+              "$AAB_NAME" \
+              "Build-Information.txt" \
+              "SHA256SUMS.txt"
+          )
 
           echo "DEBUG_NAME=$DEBUG_NAME" >> "$GITHUB_ENV"
           echo "RELEASE_NAME=$RELEASE_NAME" >> "$GITHUB_ENV"
           echo "AAB_NAME=$AAB_NAME" >> "$GITHUB_ENV"
           echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
 
-          echo "All three build files and ZIP package prepared."
+          {
+            echo ""
+            echo "## Build Validation Report"
+            echo ""
+            echo "| File | Validation | Size |"
+            echo "|---|---|---:|"
+            for FILE in "$DEBUG_NAME" "$RELEASE_NAME" "$AAB_NAME"; do
+              SIZE=$(du -h "dist/$FILE" | cut -f1)
+              echo "| $FILE | Passed | $SIZE |"
+            done
+            echo ""
+            echo "- SHA-256 checksums generated."
+            echo "- Build information generated."
+            echo "- Complete ZIP package created: $ZIP_NAME"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # 14. Generate QR codes for direct download URLs
       - name: Generate Download QR Codes
@@ -203,12 +250,8 @@ jobs:
               qr.add_data(os.environ[url_key])
               qr.make(fit=True)
 
-              image = qr.make_image(
-                  fill_color="black",
-                  back_color="white"
-              )
+              image = qr.make_image(fill_color="black", back_color="white")
               image.save(os.path.join("dist", os.environ[file_key]))
-
               print(f"Generated: {os.environ[file_key]}")
           PY
 
@@ -232,6 +275,7 @@ jobs:
             - Signed Release APK
             - Signed Release AAB
             - Complete ZIP package
+            - Build information and SHA-256 checksums (inside ZIP)
 
             QR code images are also available as release assets.
           files: |
@@ -274,7 +318,7 @@ jobs:
             echo ""
             echo "## Complete ZIP Package"
             echo ""
-            echo "[Download all three build files](${BASE_URL}/${ZIP_NAME})"
+            echo "[Download all build files](${BASE_URL}/${ZIP_NAME})"
             echo ""
             echo "## Release Information"
             echo ""
@@ -298,4 +342,4 @@ jobs:
 
       # 18. Build completion
       - name: Build Completed
-        run: echo "Attendance Tracker build and QR code generation completed successfully."
+        run: echo "Attendance Tracker build, validation, packaging and QR code generation completed successfully."
