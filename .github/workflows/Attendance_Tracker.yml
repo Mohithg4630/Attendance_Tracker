@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -43,8 +42,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # Uses the SDK preinstalled on the GitHub runner.
-      # Does not call android-actions/setup-android.
+      # Use the Android SDK already available on GitHub runner.
 
       - name: Configure Android SDK
         shell: bash
@@ -96,8 +94,6 @@ jobs:
             exit 1
           fi
 
-          echo "Installing required Android SDK packages."
-
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
             "platforms;android-34" \
@@ -115,7 +111,6 @@ jobs:
             exit "$LICENSE_STATUS"
           fi
 
-          echo "Installed Android SDK packages:"
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --list_installed
 
       - name: Install Node Dependencies
@@ -126,6 +121,18 @@ jobs:
 
       - name: Sync Capacitor Android
         run: npx cap sync android
+
+      # Correct Gradle wrapper permission before executing Gradle.
+
+      - name: Set Gradle Wrapper Permissions
+        shell: bash
+        run: |
+          set -e
+
+          chmod +x android/gradlew
+
+          echo "Gradle wrapper permissions:"
+          ls -l android/gradlew
 
       - name: Configure Android Signing
         shell: bash
@@ -155,6 +162,8 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
           } >> android/local.properties
 
+          echo "Android signing properties prepared."
+
       - name: Update Android Version
         shell: bash
         run: |
@@ -179,11 +188,11 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug
+        run: bash ./gradlew --no-daemon assembleDebug
 
       - name: Release APK and AAB
         working-directory: android
-        run: ./gradlew --no-daemon assembleRelease bundleRelease
+        run: bash ./gradlew --no-daemon assembleRelease bundleRelease
 
       - name: Prepare Download Files
         shell: bash
@@ -226,6 +235,7 @@ jobs:
 
           cd ..
 
+          echo "Prepared build files:"
           ls -lh release-package/
 
       - name: Generate QR Codes
@@ -420,7 +430,7 @@ jobs:
         run: |
           set +e
           cd android
-          ./gradlew --no-daemon lint 2>&1 | tee ../qa-results/android-lint.log
+          bash ./gradlew --no-daemon lint 2>&1 | tee ../qa-results/android-lint.log
           EXIT_CODE=${PIPESTATUS[0]}
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           exit "$EXIT_CODE"
