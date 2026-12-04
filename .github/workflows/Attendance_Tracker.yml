@@ -42,8 +42,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # Use the Android SDK already available on GitHub runner.
-
       - name: Configure Android SDK
         shell: bash
         run: |
@@ -99,8 +97,6 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-          echo "Accepting Android SDK licenses."
-
           set +e
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
           LICENSE_STATUS=${PIPESTATUS[1]}
@@ -122,16 +118,11 @@ jobs:
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      # Correct Gradle wrapper permission before executing Gradle.
-
       - name: Set Gradle Wrapper Permissions
         shell: bash
         run: |
           set -e
-
           chmod +x android/gradlew
-
-          echo "Gradle wrapper permissions:"
           ls -l android/gradlew
 
       - name: Configure Android Signing
@@ -194,6 +185,10 @@ jobs:
         working-directory: android
         run: bash ./gradlew --no-daemon assembleRelease bundleRelease
 
+      # ----------------------------------------------------------
+      # PREPARE APK, AAB AND ZIP
+      # ----------------------------------------------------------
+
       - name: Prepare Download Files
         shell: bash
         run: |
@@ -238,12 +233,15 @@ jobs:
           echo "Prepared build files:"
           ls -lh release-package/
 
+      # ----------------------------------------------------------
+      # GENERATE THREE QR CODES
+      # ----------------------------------------------------------
+
       - name: Generate QR Codes
         shell: bash
         run: |
           set -e
 
-          python -m pip install --upgrade pip
           python -m pip install "qrcode[pil]"
 
           APK_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -268,13 +266,103 @@ jobs:
           }
 
           for filename, url in qr_codes.items():
-              image = qrcode.make(url)
+              qr = qrcode.QRCode(
+                  version=None,
+                  error_correction=qrcode.constants.ERROR_CORRECT_H,
+                  box_size=10,
+                  border=4
+              )
+
+              qr.add_data(url)
+              qr.make(fit=True)
+
+              image = qr.make_image(fill_color="black", back_color="white")
               image.save(os.path.join(output_dir, filename))
+
               print(f"Generated: {filename}")
               print(f"Destination: {url}")
           PY
 
           ls -lh release-package/qr-codes/
+
+      # ----------------------------------------------------------
+      # DISPLAY QR CODES DIRECTLY IN GITHUB ACTIONS SUMMARY
+      # ----------------------------------------------------------
+
+      - name: Display QR Codes in GitHub Actions UI
+        shell: bash
+        run: |
+          set -e
+
+          export APK_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          export AAB_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}/Attendance-Tracker-v${APP_VERSION}-Release.aab"
+
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import os
+          import qrcode
+
+          qr_codes = [
+              (
+                  "Debug APK",
+                  os.environ["APK_DOWNLOAD_URL"],
+                  "Debug-APK-QR.png"
+              ),
+              (
+                  "Release APK",
+                  os.environ["APK_DOWNLOAD_URL"],
+                  "Release-APK-QR.png"
+              ),
+              (
+                  "Release AAB",
+                  os.environ["AAB_DOWNLOAD_URL"],
+                  "Release-AAB-QR.png"
+              )
+          ]
+
+          print("# Attendance Tracker - QR Codes")
+          print()
+          print(f"**Version:** {os.environ['APP_VERSION']}")
+          print()
+          print("> Scan these QR patterns directly from this Actions Summary.")
+          print()
+
+          for title, url, filename in qr_codes:
+              qr = qrcode.QRCode(
+                  error_correction=qrcode.constants.ERROR_CORRECT_H,
+                  box_size=1,
+                  border=4
+              )
+
+              qr.add_data(url)
+              qr.make(fit=True)
+
+              matrix = qr.get_matrix()
+
+              print(f"## {title}")
+              print()
+              print(f"**Image file:** `{filename}`")
+              print()
+
+              print("```text")
+              for row in matrix:
+                  line = "".join("██" if cell else "  " for cell in row)
+                  print(line)
+              print("```")
+              print()
+
+              if title == "Release AAB":
+                  print("The AAB download becomes available after Job 3 publishes the release.")
+              else:
+                  print("This QR opens the current GitHub Actions run. Download the APK artifact from the run.")
+              print()
+          PY
+
+          echo "QR codes added to GitHub Actions Summary."
+
+      # ----------------------------------------------------------
+      # UPLOAD APK, AAB, ZIP AND QR PNG FILES
+      # ----------------------------------------------------------
 
       - name: Upload Android Builds and QR Codes
         uses: actions/upload-artifact@v4
@@ -341,8 +429,6 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
           echo "Android SDK: $SDK_ROOT"
-          echo "SDK Manager: $SDKMANAGER"
-
           "$SDKMANAGER" --version
 
       - name: Install Android SDK Packages
@@ -621,6 +707,8 @@ jobs:
           QA_RESULT: ${{ needs.qa.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
         run: |
+          set -e
+
           mkdir -p email-attachments
 
           if [ ! -f "email-attachments/QA-Results.txt" ]; then
@@ -650,13 +738,34 @@ jobs:
 
           ls -lh email-attachments/
 
+      - name: Validate Gmail Configuration
+        shell: bash
+        run: |
+          set -e
+
+          if [ -z "$SMTP_USERNAME" ] || \
+             [ -z "$SMTP_PASSWORD" ] || \
+             [ -z "$NOTIFICATION_EMAIL_TO" ] || \
+             [ -z "$NOTIFICATION_EMAIL_FROM" ]; then
+            echo "::error::One or more required Gmail secrets are missing."
+            exit 1
+          fi
+
+          if [ "$SMTP_USERNAME" != "$NOTIFICATION_EMAIL_FROM" ]; then
+            echo "::error::SMTP_USERNAME and NOTIFICATION_EMAIL_FROM must match."
+            exit 1
+          fi
+
+          echo "Gmail configuration values are present."
+          echo "Sender and SMTP username match."
+
       - name: Send Gmail Notification
         if: ${{ always() && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
-          server_port: 587
-          secure: false
+          server_port: 465
+          secure: true
 
           username: ${{ env.SMTP_USERNAME }}
           password: ${{ env.SMTP_PASSWORD }}
