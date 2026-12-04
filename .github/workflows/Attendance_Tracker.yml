@@ -286,7 +286,7 @@ jobs:
           ls -lh release-package/qr-codes/
 
       # ----------------------------------------------------------
-      # PUBLISH QR IMAGES EARLY FOR ACTIONS SUMMARY
+      # PUBLISH QR IMAGES FOR ACTIONS SUMMARY
       # ----------------------------------------------------------
 
       - name: Publish QR Images for Actions Summary
@@ -296,7 +296,7 @@ jobs:
           name: Attendance Tracker v${{ env.APP_VERSION }}
           body: |
             Attendance Tracker v${{ env.APP_VERSION }} QR code assets.
-            The APK and AAB build files will be added after the build workflow completes.
+            APK, AAB and ZIP build files will be added after the build workflow completes.
           files: |
             release-package/qr-codes/Debug-APK-QR.png
             release-package/qr-codes/Release-APK-QR.png
@@ -631,144 +631,3 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: true
           generate_release_notes: true
-
-
-  # ============================================================
-  # JOB 4 - GMAIL NOTIFICATION
-  # ============================================================
-
-  notifications:
-    name: Gmail Build and QA Notification
-    runs-on: ubuntu-latest
-
-    needs:
-      - build
-      - qa
-      - publish
-
-    if: always()
-
-    env:
-      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-      NOTIFICATION_EMAIL_TO: ${{ secrets.NOTIFICATION_EMAIL_TO }}
-      NOTIFICATION_EMAIL_FROM: ${{ secrets.NOTIFICATION_EMAIL_FROM }}
-
-    steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Download QA Results
-        if: always()
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: Attendance-Tracker-QA-Results
-          path: email-attachments
-
-      - name: Prepare Email QA Report
-        if: always()
-        shell: bash
-        env:
-          BUILD_RESULT: ${{ needs.build.result }}
-          QA_RESULT: ${{ needs.qa.result }}
-          PUBLISH_RESULT: ${{ needs.publish.result }}
-        run: |
-          set -e
-
-          mkdir -p email-attachments
-
-          if [ ! -f "email-attachments/QA-Results.txt" ]; then
-            {
-              echo "ATTENDANCE TRACKER - QA RESULTS"
-              echo "================================"
-              echo ""
-              echo "Application Version: ${APP_VERSION}"
-              echo "Version Code: ${APP_VERSION_CODE}"
-              echo "Engineer: ${ENGINEER_NAME}"
-              echo ""
-              echo "JOB RESULTS"
-              echo "-----------"
-              echo "Build Job: ${BUILD_RESULT}"
-              echo "QA Job: ${QA_RESULT}"
-              echo "Publish Job: ${PUBLISH_RESULT}"
-              echo ""
-              echo "QA results were not available as an uploaded artifact."
-            } > email-attachments/QA-Results.txt
-          fi
-
-          if [ ! -f "email-attachments/QA-Detailed-Logs.zip" ]; then
-            cd email-attachments
-            zip QA-Detailed-Logs.zip QA-Results.txt
-            cd ..
-          fi
-
-          ls -lh email-attachments/
-
-      # ----------------------------------------------------------
-      # VALIDATE GMAIL CONFIGURATION
-      # ----------------------------------------------------------
-
-      - name: Validate Gmail Configuration
-        if: ${{ env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
-        shell: bash
-        run: |
-          set -e
-
-          if [ "$SMTP_USERNAME" != "$NOTIFICATION_EMAIL_FROM" ]; then
-            echo "::error::SMTP_USERNAME and NOTIFICATION_EMAIL_FROM must match."
-            exit 1
-          fi
-
-          echo "Gmail configuration values are present."
-          echo "Sender and SMTP username match."
-
-      # ----------------------------------------------------------
-      # SEND GMAIL NOTIFICATION
-      # ----------------------------------------------------------
-
-      - name: Send Gmail Notification
-        if: ${{ success() && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
-        uses: dawidd6/action-send-mail@v3
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-
-          username: ${{ env.SMTP_USERNAME }}
-          password: ${{ env.SMTP_PASSWORD }}
-
-          subject: Attendance Tracker v${{ env.APP_VERSION }} - Build and QA Report
-
-          to: ${{ env.NOTIFICATION_EMAIL_TO }}
-          from: ${{ env.NOTIFICATION_EMAIL_FROM }}
-
-          body: |
-            Hello,
-
-            The Attendance Tracker Android build workflow has completed.
-
-            Application Version: ${{ env.APP_VERSION }}
-            Version Code: ${{ env.APP_VERSION_CODE }}
-            Engineer: ${{ env.ENGINEER_NAME }}
-
-            Build Job: ${{ needs.build.result }}
-            QA Job: ${{ needs.qa.result }}
-            Publish Job: ${{ needs.publish.result }}
-
-            The Debug APK, Release APK, Release AAB and ZIP are available in GitHub Actions artifacts.
-
-            The GitHub Release contains the published build files and QR codes.
-
-            Please find the QA results report and detailed QA logs attached.
-
-            Regards,
-            Attendance Tracker Automation
-
-          attachments: email-attachments/QA-Results.txt,email-attachments/QA-Detailed-Logs.zip
-
-      - name: Gmail Configuration Warning
-        if: ${{ always() && (env.SMTP_USERNAME == '' || env.SMTP_PASSWORD == '' || env.NOTIFICATION_EMAIL_TO == '' || env.NOTIFICATION_EMAIL_FROM == '') }}
-        shell: bash
-        run: |
-          echo "::warning::Gmail notification skipped because one or more required Gmail secrets are missing."
