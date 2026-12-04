@@ -37,7 +37,7 @@ env:
 jobs:
 
   # ==================================================
-  # JOB 1 - BUILD AND PACKAGE
+  # JOB 1 - BUILD AND PACKAGE ANDROID APPLICATION
   # ==================================================
 
   build:
@@ -81,6 +81,7 @@ jobs:
         shell: bash
         run: |
           set -e
+
           sed -i "s/versionCode [0-9]*/versionCode $APP_VERSION_CODE/" android/app/build.gradle
           sed -i "s/versionName \"[^\"]*\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
 
@@ -138,7 +139,7 @@ jobs:
             "Attendance-Tracker-v${APP_VERSION}-Release.apk" \
             "Attendance-Tracker-v${APP_VERSION}-Release.aab"
 
-      # Upload before QA so builds remain downloadable if QA fails.
+      # Upload builds immediately before QA.
       - name: Upload Android Build Files
         uses: actions/upload-artifact@v4
         with:
@@ -171,6 +172,7 @@ jobs:
   qa:
     name: Automated Testing and QA
     runs-on: ubuntu-latest
+
     needs: build
     if: always() && needs.build.result == 'success'
 
@@ -249,7 +251,9 @@ jobs:
           arch: x86_64
           script: |
             set -e
+
             adb install "dist/Attendance-Tracker-v${{ env.APP_VERSION }}-Release.apk"
+
             "$HOME/.maestro/bin/maestro" test .maestro/flows/app-smoke.yaml
 
       - name: Collect QA Results
@@ -289,11 +293,15 @@ jobs:
                 "$ANDROID" == "success" && \
                 "$MAESTRO_INSTALL" == "success" && \
                 "$MAESTRO" == "success" ]]; then
+
             echo "QA Status: PASSED" | tee -a qa-results/QA-Results.txt
             echo "qa_status=PASSED" >> "$GITHUB_OUTPUT"
+
           else
+
             echo "QA Status: FAILED - One or more checks failed or were skipped." | tee -a qa-results/QA-Results.txt
             echo "qa_status=FAILED" >> "$GITHUB_OUTPUT"
+
           fi
 
           {
@@ -319,9 +327,11 @@ jobs:
   publish:
     name: Generate QR Codes and Publish Release
     runs-on: ubuntu-latest
+
     needs:
       - build
       - qa
+
     if: always() && needs.build.result == 'success'
 
     steps:
@@ -336,7 +346,8 @@ jobs:
         run: |
           set -e
 
-          python3 -m pip install --user "qrcode[pil]"
+          python3 -m venv .qr-venv
+          .qr-venv/bin/pip install "qrcode[pil]"
 
           mkdir -p qr-codes
 
@@ -346,9 +357,17 @@ jobs:
 
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}"
 
-          python3 -m qrcode -o qr-codes/Debug-APK-QR.png "$BASE_URL/$DEBUG_FILE"
-          python3 -m qrcode -o qr-codes/Release-APK-QR.png "$BASE_URL/$RELEASE_FILE"
-          python3 -m qrcode -o qr-codes/Release-AAB-QR.png "$BASE_URL/$AAB_FILE"
+          .qr-venv/bin/python -m qrcode \
+            -o qr-codes/Debug-APK-QR.png \
+            "$BASE_URL/$DEBUG_FILE"
+
+          .qr-venv/bin/python -m qrcode \
+            -o qr-codes/Release-APK-QR.png \
+            "$BASE_URL/$RELEASE_FILE"
+
+          .qr-venv/bin/python -m qrcode \
+            -o qr-codes/Release-AAB-QR.png \
+            "$BASE_URL/$AAB_FILE"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -381,17 +400,29 @@ jobs:
 
 
   # ==================================================
-  # JOB 4 - GMAIL NOTIFICATIONS
+  # JOB 4 - GMAIL EMAIL NOTIFICATIONS
   # ==================================================
 
   notifications:
     name: Send Build and QA Email Notification
     runs-on: ubuntu-latest
+
     needs:
       - build
       - qa
       - publish
+
     if: always()
+
+    # Read secrets into environment variables.
+    # GitHub does not allow direct secrets context in if conditions.
+    env:
+      SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      NOTIFICATION_EMAIL_TO: ${{ secrets.NOTIFICATION_EMAIL_TO }}
+      NOTIFICATION_EMAIL_FROM: ${{ secrets.NOTIFICATION_EMAIL_FROM }}
 
     steps:
       - name: Download QA Report
@@ -402,18 +433,37 @@ jobs:
           name: Attendance-Tracker-v${{ env.APP_VERSION }}-QA-Results
           path: email-attachments
 
+      - name: Create Fallback QA Report
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p email-attachments
+
+          if [ ! -f email-attachments/QA-Results.txt ]; then
+            {
+              echo "ATTENDANCE TRACKER - QA REPORT"
+              echo "================================"
+              echo "Application Version: $APP_VERSION"
+              echo "Build Job: ${{ needs.build.result }}"
+              echo "QA Job: ${{ needs.qa.result }}"
+              echo "Publish Job: ${{ needs.publish.result }}"
+              echo ""
+              echo "QA report was unavailable. Check the GitHub Actions run for details."
+            } > email-attachments/QA-Results.txt
+          fi
+
       - name: Send Gmail Notification
-        if: ${{ always() && secrets.SMTP_SERVER != '' && secrets.SMTP_PORT != '' && secrets.SMTP_USERNAME != '' && secrets.SMTP_PASSWORD != '' && secrets.NOTIFICATION_EMAIL_TO != '' && secrets.NOTIFICATION_EMAIL_FROM != '' }}
+        if: ${{ always() && env.SMTP_SERVER != '' && env.SMTP_PORT != '' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: ${{ secrets.SMTP_SERVER }}
-          server_port: ${{ secrets.SMTP_PORT }}
+          server_address: ${{ env.SMTP_SERVER }}
+          server_port: ${{ env.SMTP_PORT }}
           secure: false
-          username: ${{ secrets.SMTP_USERNAME }}
-          password: ${{ secrets.SMTP_PASSWORD }}
+          username: ${{ env.SMTP_USERNAME }}
+          password: ${{ env.SMTP_PASSWORD }}
           subject: "Attendance Tracker v${{ env.APP_VERSION }} - Build and QA Report"
-          to: ${{ secrets.NOTIFICATION_EMAIL_TO }}
-          from: ${{ secrets.NOTIFICATION_EMAIL_FROM }}
+          to: ${{ env.NOTIFICATION_EMAIL_TO }}
+          from: ${{ env.NOTIFICATION_EMAIL_FROM }}
           body: |
             Attendance Tracker Automation Report
 
@@ -437,7 +487,7 @@ jobs:
           attachments: email-attachments/QA-Results.txt
 
       - name: Gmail Configuration Check
-        if: ${{ always() && (secrets.SMTP_SERVER == '' || secrets.SMTP_PORT == '' || secrets.SMTP_USERNAME == '' || secrets.SMTP_PASSWORD == '' || secrets.NOTIFICATION_EMAIL_TO == '' || secrets.NOTIFICATION_EMAIL_FROM == '') }}
+        if: ${{ always() && (env.SMTP_SERVER == '' || env.SMTP_PORT == '' || env.SMTP_USERNAME == '' || env.SMTP_PASSWORD == '' || env.NOTIFICATION_EMAIL_TO == '' || env.NOTIFICATION_EMAIL_FROM == '') }}
         run: |
-          echo "::warning::Email was not sent because one or more Gmail SMTP GitHub Actions secrets are missing."
-          echo "Configure the Gmail SMTP secrets in repository Settings > Secrets and variables > Actions."
+          echo "::warning::Email was not sent because one or more Gmail SMTP secrets are missing."
+          echo "Check Settings > Secrets and variables > Actions."
