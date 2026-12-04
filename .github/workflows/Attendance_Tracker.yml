@@ -26,17 +26,12 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   APP_VERSION: ${{ inputs.app_version || '1.0.1' }}
   APP_VERSION_CODE: ${{ inputs.app_version_code || '2' }}
   ENGINEER_NAME: ${{ inputs.devops_engineer_name || github.actor }}
-
-  KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-  KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-  KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-  KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
 jobs:
   build:
@@ -88,27 +83,33 @@ jobs:
       - name: Update Android Version
         shell: bash
         run: |
+          set -e
           sed -i "s/versionCode [0-9]*/versionCode $APP_VERSION_CODE/" android/app/build.gradle
           sed -i "s/versionName \"[^\"]*\"/versionName \"$APP_VERSION\"/" android/app/build.gradle
 
       # 10. Display build information
       - name: Build Information
         run: |
-          echo "## Attendance Tracker Build Information" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Details | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
-          echo "| Application | Attendance Tracker |" >> $GITHUB_STEP_SUMMARY
-          echo "| Version | $APP_VERSION |" >> $GITHUB_STEP_SUMMARY
-          echo "| Version Code | $APP_VERSION_CODE |" >> $GITHUB_STEP_SUMMARY
-          echo "| Engineer | $ENGINEER_NAME |" >> $GITHUB_STEP_SUMMARY
-          echo "| Triggered By | $GITHUB_ACTOR |" >> $GITHUB_STEP_SUMMARY
-          echo "| Branch | $GITHUB_REF_NAME |" >> $GITHUB_STEP_SUMMARY
-          echo "| Commit | $GITHUB_SHA |" >> $GITHUB_STEP_SUMMARY
+          echo "## Attendance Tracker Build Information" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Details | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Application | Attendance Tracker |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | $APP_VERSION |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version Code | $APP_VERSION_CODE |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Engineer | $ENGINEER_NAME |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Triggered By | $GITHUB_ACTOR |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Branch | $GITHUB_REF_NAME |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Commit | $GITHUB_SHA |" >> "$GITHUB_STEP_SUMMARY"
 
       # 11. Configure Android release signing
       - name: Configure Release Signing
         shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -e
 
@@ -118,6 +119,7 @@ jobs:
           fi
 
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/attendance-release.jks"
+          test -s "$RUNNER_TEMP/attendance-release.jks"
 
           cat >> android/local.properties <<EOF
           RELEASE_STORE_FILE=$RUNNER_TEMP/attendance-release.jks
@@ -133,29 +135,167 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
 
-      # 13. Upload Debug APK
-      - name: Upload Debug APK
+      # 13. Prepare distribution files
+      - name: Prepare Download Package
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p dist
+
+          DEBUG_NAME="Attendance-Tracker-v${APP_VERSION}-Debug.apk"
+          RELEASE_NAME="Attendance-Tracker-v${APP_VERSION}-Release.apk"
+          AAB_NAME="Attendance-Tracker-v${APP_VERSION}-Release.aab"
+          ZIP_NAME="Attendance-Tracker-v${APP_VERSION}-Builds.zip"
+
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/$DEBUG_NAME"
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/$RELEASE_NAME"
+          cp android/app/build/outputs/bundle/release/app-release.aab "dist/$AAB_NAME"
+
+          # ZIP contains the three build files only
+          cd dist
+          zip "$ZIP_NAME" "$DEBUG_NAME" "$RELEASE_NAME" "$AAB_NAME"
+          cd ..
+
+          echo "DEBUG_NAME=$DEBUG_NAME" >> "$GITHUB_ENV"
+          echo "RELEASE_NAME=$RELEASE_NAME" >> "$GITHUB_ENV"
+          echo "AAB_NAME=$AAB_NAME" >> "$GITHUB_ENV"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+
+          echo "All three build files and ZIP package prepared."
+
+      # 14. Generate QR codes for direct download URLs
+      - name: Generate Download QR Codes
+        shell: bash
+        run: |
+          set -e
+
+          python -m pip install "qrcode[pil]"
+
+          RELEASE_TAG="attendance-v${APP_VERSION}-${GITHUB_RUN_NUMBER}"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+
+          export DEBUG_URL="${BASE_URL}/${DEBUG_NAME}"
+          export RELEASE_URL="${BASE_URL}/${RELEASE_NAME}"
+          export AAB_URL="${BASE_URL}/${AAB_NAME}"
+
+          export DEBUG_QR="Attendance-Tracker-Debug-QR.png"
+          export RELEASE_QR="Attendance-Tracker-Release-QR.png"
+          export AAB_QR="Attendance-Tracker-AAB-QR.png"
+
+          python - <<'PY'
+          import os
+          import qrcode
+
+          items = [
+              ("DEBUG_URL", "DEBUG_QR"),
+              ("RELEASE_URL", "RELEASE_QR"),
+              ("AAB_URL", "AAB_QR"),
+          ]
+
+          for url_key, file_key in items:
+              qr = qrcode.QRCode(
+                  version=None,
+                  error_correction=qrcode.constants.ERROR_CORRECT_H,
+                  box_size=12,
+                  border=4,
+              )
+              qr.add_data(os.environ[url_key])
+              qr.make(fit=True)
+
+              image = qr.make_image(
+                  fill_color="black",
+                  back_color="white"
+              )
+              image.save(os.path.join("dist", os.environ[file_key]))
+
+              print(f"Generated: {os.environ[file_key]}")
+          PY
+
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+
+      # 15. Publish files and QR images as GitHub Release assets
+      - name: Publish Attendance Tracker Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Attendance Tracker v${{ env.APP_VERSION }} - Build ${{ github.run_number }}
+          body: |
+            ## Attendance Tracker Android Build
+
+            Application Version: ${{ env.APP_VERSION }}
+            Version Code: ${{ env.APP_VERSION_CODE }}
+            DevOps Engineer: ${{ env.ENGINEER_NAME }}
+
+            ### Downloads
+            - Debug APK
+            - Signed Release APK
+            - Signed Release AAB
+            - Complete ZIP package
+
+            QR code images are also available as release assets.
+          files: |
+            dist/${{ env.DEBUG_NAME }}
+            dist/${{ env.RELEASE_NAME }}
+            dist/${{ env.AAB_NAME }}
+            dist/${{ env.ZIP_NAME }}
+            dist/Attendance-Tracker-Debug-QR.png
+            dist/Attendance-Tracker-Release-QR.png
+            dist/Attendance-Tracker-AAB-QR.png
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      # 16. Display QR codes directly in GitHub Actions Summary
+      - name: Display Download QR Codes
+        shell: bash
+        run: |
+          set -e
+
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+
+          DEBUG_URL="${BASE_URL}/${DEBUG_NAME}"
+          RELEASE_URL="${BASE_URL}/${RELEASE_NAME}"
+          AAB_URL="${BASE_URL}/${AAB_NAME}"
+
+          DEBUG_QR_URL="${BASE_URL}/Attendance-Tracker-Debug-QR.png"
+          RELEASE_QR_URL="${BASE_URL}/Attendance-Tracker-Release-QR.png"
+          AAB_QR_URL="${BASE_URL}/Attendance-Tracker-AAB-QR.png"
+
+          {
+            echo ""
+            echo "# Attendance Tracker - Scan to Download"
+            echo ""
+            echo "Scan the QR code using your mobile phone camera."
+            echo ""
+            echo "| Debug APK | Release APK | Release AAB |"
+            echo "|---|---|---|"
+            echo "| ![Debug QR]($DEBUG_QR_URL) | ![Release QR]($RELEASE_QR_URL) | ![AAB QR]($AAB_QR_URL) |"
+            echo "| [Download Debug APK]($DEBUG_URL) | [Download Release APK]($RELEASE_URL) | [Download Release AAB]($AAB_URL) |"
+            echo ""
+            echo "## Complete ZIP Package"
+            echo ""
+            echo "[Download all three build files](${BASE_URL}/${ZIP_NAME})"
+            echo ""
+            echo "## Release Information"
+            echo ""
+            echo "- Release tag: $RELEASE_TAG"
+            echo "- Application version: $APP_VERSION"
+            echo "- Version code: $APP_VERSION_CODE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 17. Upload ZIP and QR images as workflow artifacts
+      - name: Upload ZIP and QR Codes
         uses: actions/upload-artifact@v4
         with:
-          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Debug-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Downloads-and-QR-Codes
+          path: |
+            dist/${{ env.ZIP_NAME }}
+            dist/Attendance-Tracker-Debug-QR.png
+            dist/Attendance-Tracker-Release-QR.png
+            dist/Attendance-Tracker-AAB-QR.png
           if-no-files-found: error
           retention-days: 14
 
-      # 14. Upload Signed Release APK
-      - name: Upload Signed Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-APK
-          path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      # 15. Upload Signed Release AAB
-      - name: Upload Signed Release AAB
-        uses: actions/upload-artifact@v4
-        with:
-          name: Attendance-Tracker-v${{ env.APP_VERSION }}-Release-AAB
-          path: android/app/build/outputs/bundle/release/*.aab
-          if-no-files-found: error
-          retention-days: 14
+      # 18. Build completion
+      - name: Build Completed
+        run: echo "Attendance Tracker build and QR code generation completed successfully."
