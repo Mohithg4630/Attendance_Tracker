@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+
   workflow_dispatch:
 
 permissions:
@@ -42,15 +43,80 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # Uses the SDK preinstalled on the GitHub runner.
+      # Does not call android-actions/setup-android.
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -e
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK directory not found: $SDK_ROOT"
+            exit 1
+          fi
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools were not found."
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          echo "Android SDK: $SDK_ROOT"
+          echo "SDK Manager: $SDKMANAGER"
+
+          "$SDKMANAGER" --version
 
       - name: Install Android SDK Packages
         shell: bash
         run: |
           set -e
-          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          yes | sdkmanager --licenses
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found."
+            exit 1
+          fi
+
+          echo "Installing required Android SDK packages."
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+          echo "Accepting Android SDK licenses."
+
+          set +e
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          LICENSE_STATUS=${PIPESTATUS[1]}
+          set -e
+
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            echo "Android SDK license acceptance failed."
+            exit "$LICENSE_STATUS"
+          fi
+
+          echo "Installed Android SDK packages:"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --list_installed
 
       - name: Install Node Dependencies
         run: npm ci
@@ -71,12 +137,16 @@ jobs:
         run: |
           set -e
 
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || \
+             [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || \
+             [ -z "$ANDROID_KEY_ALIAS" ] || \
+             [ -z "$ANDROID_KEY_PASSWORD" ]; then
             echo "Android signing secrets are missing."
             exit 1
           fi
 
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/attendance-release.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode \
+            > "$RUNNER_TEMP/attendance-release.jks"
 
           {
             echo "RELEASE_STORE_FILE=$RUNNER_TEMP/attendance-release.jks"
@@ -97,9 +167,13 @@ jobs:
             exit 1
           fi
 
-          sed -i -E "s/(versionCode[[:space:]]*=?[[:space:]]*)[0-9]+/\1${APP_VERSION_CODE}/" "$GRADLE_FILE"
+          sed -i -E \
+            "s/(versionCode[[:space:]]*=?[[:space:]]*)[0-9]+/\1${APP_VERSION_CODE}/" \
+            "$GRADLE_FILE"
 
-          sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]*\"/\1\"${APP_VERSION}\"/" "$GRADLE_FILE"
+          sed -i -E \
+            "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]*\"/\1\"${APP_VERSION}\"/" \
+            "$GRADLE_FILE"
 
           grep -E "versionCode|versionName" "$GRADLE_FILE"
 
@@ -118,18 +192,30 @@ jobs:
 
           mkdir -p release-package/qr-codes
 
-          DEBUG_APK=$(find android/app/build/outputs/apk/debug -type f -name "*.apk" | head -n 1)
-          RELEASE_APK=$(find android/app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
-          RELEASE_AAB=$(find android/app/build/outputs/bundle/release -type f -name "*.aab" | head -n 1)
+          DEBUG_APK=$(find android/app/build/outputs/apk/debug \
+            -type f -name "*.apk" | head -n 1)
 
-          if [ -z "$DEBUG_APK" ] || [ -z "$RELEASE_APK" ] || [ -z "$RELEASE_AAB" ]; then
+          RELEASE_APK=$(find android/app/build/outputs/apk/release \
+            -type f -name "*.apk" | head -n 1)
+
+          RELEASE_AAB=$(find android/app/build/outputs/bundle/release \
+            -type f -name "*.aab" | head -n 1)
+
+          if [ -z "$DEBUG_APK" ] || \
+             [ -z "$RELEASE_APK" ] || \
+             [ -z "$RELEASE_AAB" ]; then
             echo "One or more Android build files are missing."
             exit 1
           fi
 
-          cp "$DEBUG_APK" "release-package/Attendance-Tracker-v${APP_VERSION}-Debug.apk"
-          cp "$RELEASE_APK" "release-package/Attendance-Tracker-v${APP_VERSION}-Release.apk"
-          cp "$RELEASE_AAB" "release-package/Attendance-Tracker-v${APP_VERSION}-Release.aab"
+          cp "$DEBUG_APK" \
+            "release-package/Attendance-Tracker-v${APP_VERSION}-Debug.apk"
+
+          cp "$RELEASE_APK" \
+            "release-package/Attendance-Tracker-v${APP_VERSION}-Release.apk"
+
+          cp "$RELEASE_AAB" \
+            "release-package/Attendance-Tracker-v${APP_VERSION}-Release.aab"
 
           cd release-package
 
@@ -153,6 +239,7 @@ jobs:
           APK_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
           AAB_FILE="Attendance-Tracker-v${APP_VERSION}-Release.aab"
+
           AAB_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}/${AAB_FILE}"
 
           export APK_DOWNLOAD_URL
@@ -214,15 +301,72 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -e
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK directory not found: $SDK_ROOT"
+            exit 1
+          fi
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools were not found."
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          echo "Android SDK: $SDK_ROOT"
+          echo "SDK Manager: $SDKMANAGER"
+
+          "$SDKMANAGER" --version
 
       - name: Install Android SDK Packages
         shell: bash
         run: |
           set -e
-          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          yes | sdkmanager --licenses
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found."
+            exit 1
+          fi
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+          set +e
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          LICENSE_STATUS=${PIPESTATUS[1]}
+          set -e
+
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            echo "Android SDK license acceptance failed."
+            exit "$LICENSE_STATUS"
+          fi
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --list_installed
 
       - name: Download Android Builds and QR Codes
         uses: actions/download-artifact@v4
@@ -301,11 +445,15 @@ jobs:
           profile: pixel_6
           script: |
             set -e
+            set -o pipefail
+
             mkdir -p qa-results
 
             adb install "dist/Attendance-Tracker-v${{ env.APP_VERSION }}-Debug.apk"
 
-            "$HOME/.maestro/bin/maestro" test .maestro/flows/app-smoke.yaml 2>&1 | tee qa-results/maestro.log
+            "$HOME/.maestro/bin/maestro" test \
+              .maestro/flows/app-smoke.yaml \
+              2>&1 | tee qa-results/maestro.log
 
       - name: Create QA Results Report
         if: always()
@@ -499,6 +647,7 @@ jobs:
           server_address: smtp.gmail.com
           server_port: 587
           secure: false
+
           username: ${{ env.SMTP_USERNAME }}
           password: ${{ env.SMTP_PASSWORD }}
 
