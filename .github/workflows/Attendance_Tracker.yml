@@ -269,7 +269,7 @@ jobs:
               qr = qrcode.QRCode(
                   version=None,
                   error_correction=qrcode.constants.ERROR_CORRECT_H,
-                  box_size=10,
+                  box_size=6,
                   border=4
               )
 
@@ -286,7 +286,26 @@ jobs:
           ls -lh release-package/qr-codes/
 
       # ----------------------------------------------------------
-      # DISPLAY QR CODES DIRECTLY IN GITHUB ACTIONS SUMMARY
+      # PUBLISH QR IMAGES EARLY FOR ACTIONS SUMMARY
+      # ----------------------------------------------------------
+
+      - name: Publish QR Images for Actions Summary
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Attendance Tracker v${{ env.APP_VERSION }}
+          body: |
+            Attendance Tracker v${{ env.APP_VERSION }} QR code assets.
+            The APK and AAB build files will be added after the build workflow completes.
+          files: |
+            release-package/qr-codes/Debug-APK-QR.png
+            release-package/qr-codes/Release-APK-QR.png
+            release-package/qr-codes/Release-AAB-QR.png
+          overwrite_files: true
+          fail_on_unmatched_files: true
+
+      # ----------------------------------------------------------
+      # DISPLAY SMALL QR IMAGES IN ONE HORIZONTAL ROW
       # ----------------------------------------------------------
 
       - name: Display QR Codes in GitHub Actions UI
@@ -294,71 +313,21 @@ jobs:
         run: |
           set -e
 
-          export APK_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "# Attendance Tracker - QR Codes"
+            echo
+            echo "**Application Version:** ${APP_VERSION}"
+            echo
+            echo "| Debug APK | Release APK | Release AAB |"
+            echo "|:---:|:---:|:---:|"
+            echo "| <img src=\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}/Debug-APK-QR.png\" width=\"120\" height=\"120\" alt=\"Debug APK QR\"> | <img src=\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}/Release-APK-QR.png\" width=\"120\" height=\"120\" alt=\"Release APK QR\"> | <img src=\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}/Release-AAB-QR.png\" width=\"120\" height=\"120\" alt=\"Release AAB QR\"> |"
+            echo
+            echo "**Debug APK and Release APK:** Scan to open this GitHub Actions run and download the APK artifact."
+            echo
+            echo "**Release AAB:** Scan to open the AAB download URL. The AAB becomes available after Job 3 publishes it."
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          export AAB_DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION}/Attendance-Tracker-v${APP_VERSION}-Release.aab"
-
-          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import os
-          import qrcode
-
-          qr_codes = [
-              (
-                  "Debug APK",
-                  os.environ["APK_DOWNLOAD_URL"],
-                  "Debug-APK-QR.png"
-              ),
-              (
-                  "Release APK",
-                  os.environ["APK_DOWNLOAD_URL"],
-                  "Release-APK-QR.png"
-              ),
-              (
-                  "Release AAB",
-                  os.environ["AAB_DOWNLOAD_URL"],
-                  "Release-AAB-QR.png"
-              )
-          ]
-
-          print("# Attendance Tracker - QR Codes")
-          print()
-          print(f"**Version:** {os.environ['APP_VERSION']}")
-          print()
-          print("> Scan these QR patterns directly from this Actions Summary.")
-          print()
-
-          for title, url, filename in qr_codes:
-              qr = qrcode.QRCode(
-                  error_correction=qrcode.constants.ERROR_CORRECT_H,
-                  box_size=1,
-                  border=4
-              )
-
-              qr.add_data(url)
-              qr.make(fit=True)
-
-              matrix = qr.get_matrix()
-
-              print(f"## {title}")
-              print()
-              print(f"**Image file:** `{filename}`")
-              print()
-
-              print("```text")
-              for row in matrix:
-                  line = "".join("██" if cell else "  " for cell in row)
-                  print(line)
-              print("```")
-              print()
-
-              if title == "Release AAB":
-                  print("The AAB download becomes available after Job 3 publishes the release.")
-              else:
-                  print("This QR opens the current GitHub Actions run. Download the APK artifact from the run.")
-              print()
-          PY
-
-          echo "QR codes added to GitHub Actions Summary."
+          echo "Three QR images added to GitHub Actions Summary."
 
       # ----------------------------------------------------------
       # UPLOAD APK, AAB, ZIP AND QR PNG FILES
@@ -658,11 +627,9 @@ jobs:
             release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Release.apk
             release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Release.aab
             release-files/Attendance-Tracker-v${{ env.APP_VERSION }}-Builds.zip
-            release-files/qr-codes/Debug-APK-QR.png
-            release-files/qr-codes/Release-APK-QR.png
-            release-files/qr-codes/Release-AAB-QR.png
 
           fail_on_unmatched_files: true
+          overwrite_files: true
           generate_release_notes: true
 
 
@@ -738,18 +705,15 @@ jobs:
 
           ls -lh email-attachments/
 
+      # ----------------------------------------------------------
+      # VALIDATE GMAIL CONFIGURATION
+      # ----------------------------------------------------------
+
       - name: Validate Gmail Configuration
+        if: ${{ env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
         shell: bash
         run: |
           set -e
-
-          if [ -z "$SMTP_USERNAME" ] || \
-             [ -z "$SMTP_PASSWORD" ] || \
-             [ -z "$NOTIFICATION_EMAIL_TO" ] || \
-             [ -z "$NOTIFICATION_EMAIL_FROM" ]; then
-            echo "::error::One or more required Gmail secrets are missing."
-            exit 1
-          fi
 
           if [ "$SMTP_USERNAME" != "$NOTIFICATION_EMAIL_FROM" ]; then
             echo "::error::SMTP_USERNAME and NOTIFICATION_EMAIL_FROM must match."
@@ -759,8 +723,12 @@ jobs:
           echo "Gmail configuration values are present."
           echo "Sender and SMTP username match."
 
+      # ----------------------------------------------------------
+      # SEND GMAIL NOTIFICATION
+      # ----------------------------------------------------------
+
       - name: Send Gmail Notification
-        if: ${{ always() && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
+        if: ${{ success() && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.NOTIFICATION_EMAIL_TO != '' && env.NOTIFICATION_EMAIL_FROM != '' }}
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
