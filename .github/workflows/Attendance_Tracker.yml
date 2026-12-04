@@ -43,13 +43,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
+            - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Android SDK Packages
         shell: bash
         run: |
           set -e
+
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-34" \
