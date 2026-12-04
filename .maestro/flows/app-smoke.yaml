@@ -1,0 +1,27 @@
+appId: com.hclquest.attendance
+---
+# Clean launch ensures the login flow is tested from a fresh app state.
+- launchApp:
+    clearState: true
+
+- assertVisible: "HCL Quest Attendance"
+
+# Use the app's built-in demo autofill button; credentials are not copied into this test.
+- tapOn: "Auto-Fill Temporary Admin Credentials"
+- tapOn: "Sign In as Admin"
+
+# Gatekeeper screen smoke test.
+- assertVisible: "Gatekeeper Attendance Terminal"
+- assertVisible: "Employee Code"
+
+# Dashboard navigation smoke test.
+- tapOn: "Dashboard"
+- assertVisible: "Attendance Activity Log"
+
+# Excel export screen smoke test.
+- tapOn: "Export Excel"
+- assertVisible: "Export Employee Attendance to Excel"
+
+# Return to the primary attendance screen.
+- tapOn: "Gatekeeper"
+- assertVisible: "Employee Code"
